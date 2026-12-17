@@ -1,0 +1,9 @@
+FT Shutdown Check
+Copyright 2026 Numoru
+
+This product includes software developed by Numoru (https://numoru.com).
+Everything under examples/ is fictitious and contains no customer data.
+internal/check/deprecations.csv is a transcription of the model tables published at
+https://developers.openai.com/api/docs/deprecations, read on 2026-12-17; the page is the
+source of truth and may change.
+This project is not affiliated with, endorsed by or sponsored by OpenAI.
