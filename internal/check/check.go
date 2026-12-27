@@ -1,6 +1,7 @@
 // Package check finds OpenAI fine-tuned model IDs (ft:...) in a saved model
 // list and in source files, maps each one to its base model and reports when it
-// stops working. It never calls any API: it reads files you exported.
+// stops working. It can also find base model IDs that are in the deprecations
+// table. It never calls any API: it reads files you exported.
 //
 // Since 2026-12-15 the self-serve fine-tuning API is closed. Existing
 // fine-tuned models keep serving inference until their base model shuts down,
@@ -30,7 +31,7 @@ import (
 var defaultDeprecations []byte
 
 // SnapshotDate is the day the embedded deprecations table was copied.
-const SnapshotDate = "2026-12-17"
+const SnapshotDate = "2026-12-27"
 
 // Deprecation is one row of the provider's deprecations table.
 type Deprecation struct {
@@ -154,7 +155,7 @@ func LoadTrainingFiles(r io.Reader) ([]File, error) {
 	return out, nil
 }
 
-// Ref is a place where a fine-tuned model ID appears in source.
+// Ref is a place where a model ID appears in source.
 type Ref struct {
 	ID   string
 	Path string
@@ -169,6 +170,58 @@ const maxFileBytes = 2 << 20
 
 // ScanDir walks root and returns every ft: model ID found in text files.
 func ScanDir(root string) ([]Ref, error) {
+	return scan(root, func(line string) []string {
+		var ids []string
+		for _, m := range ftRe.FindAllString(line, -1) {
+			ids = append(ids, strings.TrimRight(m, ".:"))
+		}
+		return ids
+	})
+}
+
+// ScanDirBase walks root and returns every base model ID that is in deps.
+// IDs routed to a platform with its own calendar (azure/gpt-4o) keep the prefix.
+func ScanDirBase(root string, deps map[string]Deprecation) ([]Ref, error) {
+	return scan(root, func(line string) []string { return baseIDs(line, deps) })
+}
+
+var tokenRe = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9._:/-]*`)
+
+// otherPlatforms are LiteLLM-style prefixes of platforms that set their own
+// retirement dates, so the provider's table does not apply to them.
+var otherPlatforms = map[string]bool{"azure": true, "azure_ai": true, "bedrock": true, "vertex_ai": true}
+
+func baseIDs(line string, deps map[string]Deprecation) []string {
+	var ids []string
+	for _, loc := range tokenRe.FindAllStringIndex(line, -1) {
+		tok := line[loc[0]:loc[1]]
+		if ftRe.MatchString(tok) {
+			continue
+		}
+		segs := strings.FieldsFunc(tok, func(r rune) bool { return r == '/' || r == ':' })
+		for i, seg := range segs {
+			seg = strings.TrimRight(seg, ".")
+			if _, ok := deps[seg]; !ok {
+				continue
+			}
+			// "o3" is also an ordinary word: only count it when quoted.
+			if len(seg) < 4 && !(tok == seg && quoted(line, loc[0], loc[1])) {
+				continue
+			}
+			if i > 0 && otherPlatforms[segs[0]] {
+				seg = segs[0] + "/" + seg
+			}
+			ids = append(ids, seg)
+		}
+	}
+	return ids
+}
+
+func quoted(line string, from, to int) bool {
+	return from > 0 && to < len(line) && line[from-1] == line[to] && strings.IndexByte("\"'`", line[to]) >= 0
+}
+
+func scan(root string, find func(line string) []string) ([]Ref, error) {
 	var refs []Ref
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -190,8 +243,8 @@ func ScanDir(root string) ([]Ref, error) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		for i, line := range strings.Split(string(data), "\n") {
-			for _, m := range ftRe.FindAllString(line, -1) {
-				refs = append(refs, Ref{ID: strings.TrimRight(m, ".:"), Path: filepath.ToSlash(rel), Line: i + 1})
+			for _, id := range find(line) {
+				refs = append(refs, Ref{ID: id, Path: filepath.ToSlash(rel), Line: i + 1})
 			}
 		}
 		return nil
@@ -206,9 +259,10 @@ const (
 	StatusScheduled = "scheduled"
 	StatusNoDate    = "no-date"
 	StatusUnparsed  = "unparsed"
+	StatusOther     = "other-platform"
 )
 
-// Finding is the verdict for one fine-tuned model ID.
+// Finding is the verdict for one model ID.
 type Finding struct {
 	ID          string   `json:"id"`
 	Base        string   `json:"base,omitempty"`
@@ -230,7 +284,7 @@ type Input struct {
 	WarnDays int
 }
 
-// Evaluate merges model list and code references and rates each ft: ID.
+// Evaluate merges model list and code references and rates each ID.
 func Evaluate(in Input) []Finding {
 	byID := map[string]*Finding{}
 	apiDate := map[string]string{}
@@ -258,7 +312,15 @@ func Evaluate(in Input) []Finding {
 	today := time.Date(in.Today.Year(), in.Today.Month(), in.Today.Day(), 0, 0, 0, 0, time.UTC)
 	out := make([]Finding, 0, len(byID))
 	for _, f := range byID {
+		if prefix, _, found := strings.Cut(f.ID, "/"); found && otherPlatforms[prefix] {
+			f.Status = StatusOther
+			out = append(out, *f)
+			continue
+		}
 		base, ok := BaseOf(f.ID)
+		if !strings.HasPrefix(f.ID, "ft:") {
+			base, ok = f.ID, true
+		}
 		if !ok {
 			f.Status = StatusUnparsed
 			out = append(out, *f)
@@ -295,10 +357,13 @@ func Evaluate(in Input) []Finding {
 		}
 		out = append(out, *f)
 	}
-	rank := map[string]int{StatusShutDown: 0, StatusCritical: 1, StatusScheduled: 2, StatusNoDate: 3, StatusUnparsed: 4}
+	rank := map[string]int{StatusShutDown: 0, StatusCritical: 1, StatusScheduled: 2, StatusNoDate: 3, StatusUnparsed: 4, StatusOther: 5}
 	sort.Slice(out, func(i, j int) bool {
 		if rank[out[i].Status] != rank[out[j].Status] {
 			return rank[out[i].Status] < rank[out[j].Status]
+		}
+		if out[i].Shutdown != out[j].Shutdown {
+			return out[i].Shutdown < out[j].Shutdown
 		}
 		return out[i].ID < out[j].ID
 	})

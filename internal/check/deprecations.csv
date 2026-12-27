@@ -1,5 +1,6 @@
 # Snapshot of the "Upcoming deprecations" model table at
-# https://developers.openai.com/api/docs/deprecations, read on 2026-12-17.
+# https://developers.openai.com/api/docs/deprecations, read on 2026-12-17 and
+# compared again on 2026-12-27 (no changes).
 # The page says: fine-tuned versions of the models listed follow the same shutdown
 # schedule as their underlying base models. Pass -deprecations with a fresher copy
 # (same columns) when the page changes.
@@ -67,3 +68,10 @@ o4-mini-2025-04-16,2026-10-23,gpt-5.6-terra,2026-04-22
 gpt-3.5-turbo-1106,2026-09-28,gpt-5.6-terra,2025-09-26
 babbage-002,2026-09-28,gpt-5.6-terra,2025-09-26
 davinci-002,2026-09-28,gpt-5.6-terra,2025-09-26
+# Other providers, read on 2026-12-27 (used by -base).
+# https://platform.claude.com/docs/en/about-claude/model-deprecations (dates for Anthropic-operated platforms only)
+claude-opus-4-5-20251101,2027-01-22,claude-opus-5-6 or claude-opus-5-5,2026-11-23
+claude-opus-4-5,2027-01-22,claude-opus-5-6 or claude-opus-5-5,2026-11-23
+# https://ai.google.dev/gemini-api/docs/deprecations (Google calls these the earliest possible dates; it lists no notice date)
+gemini-3.1-flash-tts-preview,2027-01-30,gemini-3.8-flash-tts or gemini-3.8-flash-lite-tts,
+gemini-2.5-flash-preview-tts,2027-01-30,gemini-3.8-flash-tts or gemini-3.8-flash-lite-tts,

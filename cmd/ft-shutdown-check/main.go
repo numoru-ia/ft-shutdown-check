@@ -1,6 +1,7 @@
-// Command ft-shutdown-check lists your OpenAI fine-tuned models (ft:...) and
-// tells you when each one stops working, from files you saved. It makes no
-// network calls and reads no credentials.
+// Command ft-shutdown-check lists your OpenAI fine-tuned models (ft:...) and,
+// with -base, the base models named in your code, and tells you when each one
+// stops working, from files you saved. It makes no network calls and reads no
+// credentials.
 package main
 
 import (
@@ -30,6 +31,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	warn := fl.Int("warn", 30, "days before shutdown that count as critical")
 	asJSON := fl.Bool("json", false, "JSON output")
 	asMD := fl.Bool("md", false, "Markdown table output")
+	base := fl.Bool("base", false, "also find base model IDs (gpt-4o, tts-1, claude-opus-4-5...) that are in the deprecations table; needs a directory")
 	ci := fl.Bool("ci", false, "exit 2 if any model is shut down or within -warn days")
 	fl.Usage = func() {
 		fmt.Fprintf(stderr, "usage: ft-shutdown-check [-models models.json] [-files files.json] [flags] [dir ...]\n\n")
@@ -41,6 +43,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *models == "" && fl.NArg() == 0 && *files == "" {
 		fmt.Fprintln(stderr, check.ErrNothing)
 		fl.Usage()
+		return 1
+	}
+
+	if *base && fl.NArg() == 0 {
+		fmt.Fprintln(stderr, "-base needs at least one directory to scan")
 		return 1
 	}
 
@@ -91,6 +98,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		in.Refs = append(in.Refs, refs...)
+		if *base {
+			refs, err := check.ScanDirBase(dir, table)
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			in.Refs = append(in.Refs, refs...)
+		}
 	}
 	var training []check.File
 	if *files != "" {
@@ -155,10 +170,10 @@ func where(f check.Finding) string {
 func writeText(w io.Writer, fs []check.Finding, training []check.File, day time.Time, deps string) {
 	fmt.Fprintf(w, "as of %s, deprecations: %s\n\n", day.Format("2006-01-02"), snapshotLabel(deps))
 	if len(fs) == 0 {
-		fmt.Fprintln(w, "no fine-tuned model IDs found")
+		fmt.Fprintln(w, "no matching model IDs found")
 	} else {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "STATUS\tDAYS\tSHUTDOWN\tMODEL\tBASE\tREPLACEMENT (base, not fine-tunable)\tWHERE")
+		fmt.Fprintln(tw, "STATUS\tDAYS\tSHUTDOWN\tMODEL\tBASE\tREPLACEMENT\tWHERE")
 		for _, f := range fs {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", f.Status, days(f), dash(f.Shutdown), f.ID, dash(f.Base), dash(f.Replacement), where(f))
 		}
