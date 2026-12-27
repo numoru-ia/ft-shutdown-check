@@ -25,5 +25,12 @@ set -e
 if [ "$code" != 2 ]; then echo "expected exit 2 in -ci mode, got $code"; exit 1; fi
 if [ "$code2" != 0 ]; then echo "expected exit 0 with a far shutdown date, got $code2"; exit 1; fi
 
+"$BIN/ft-shutdown-check" -base -today 2026-12-27 examples/base-project | tee "$OUT"
+grep -q "critical .*10 .*2027-01-06 .*tts-1 .*app.py:3" "$OUT"
+grep -q "critical .*18 .*2027-01-14 .*gpt-4o-mini .*app.py:2" "$OUT"
+grep -q "critical .*26 .*2027-01-22 .*claude-opus-4-5 .*app.py:4" "$OUT"
+grep -q "scheduled .*61 .*2027-02-26 .*whisper-1 .*gateway.yaml:7" "$OUT"
+grep -q "other-platform .*- .*- .*azure/gpt-4o .*gateway.yaml:5" "$OUT"
+
 echo
-echo "demo OK: shut-down and critical models found in models.json and in code, training files listed, -ci exits 2"
+echo "demo OK: shut-down and critical models found in models.json and in code, training files listed, -ci exits 2, base models found with -base"

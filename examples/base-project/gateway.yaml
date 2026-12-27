@@ -1,0 +1,7 @@
+model_list:
+  - model_name: resumen
+    litellm_params: {model: openai/gpt-4.1}
+  - model_name: resumen-azure
+    litellm_params: {model: azure/gpt-4o}
+  - model_name: transcripcion
+    litellm_params: {model: openai/whisper-1}

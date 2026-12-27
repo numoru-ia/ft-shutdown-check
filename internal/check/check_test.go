@@ -3,6 +3,7 @@ package check
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -146,5 +147,53 @@ func TestScanDirAndModels(t *testing.T) {
 	files, err := LoadTrainingFiles(strings.NewReader(`{"data":[{"id":"file-1","purpose":"batch"},{"id":"file-2","purpose":"fine-tune","created_at":2},{"id":"file-3","purpose":"fine-tune-results","created_at":1}]}`))
 	if err != nil || len(files) != 2 || files[0].ID != "file-3" {
 		t.Fatalf("files = %+v, %v", files, err)
+	}
+}
+
+func TestScanDirBase(t *testing.T) {
+	deps, err := DefaultDeprecations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	src := strings.Join([]string{
+		`MODEL = "gpt-4o-mini"`,
+		`model: openai/gpt-4.1`,
+		`model: azure/gpt-4o`,
+		`VOICE=tts-1`,
+		`x = "ft:gpt-4o-2024-08-06:acme:router:X1"`,
+		`see gpt-4o.md, gpt-4o-custom and gpt-6-luna`,
+		`layer o3 is a name, "o3" is a model`,
+		`We use claude-opus-4-5.`,
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := ScanDirBase(dir, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Ref{
+		{"gpt-4o-mini", "a.txt", 1}, {"gpt-4.1", "a.txt", 2}, {"azure/gpt-4o", "a.txt", 3},
+		{"tts-1", "a.txt", 4}, {"o3", "a.txt", 7}, {"claude-opus-4-5", "a.txt", 8},
+	}
+	if !reflect.DeepEqual(refs, want) {
+		t.Fatalf("refs = %+v\nwant  %+v", refs, want)
+	}
+	got := map[string]Finding{}
+	for _, f := range Evaluate(Input{Refs: refs, Deps: deps, Today: day("2026-12-27"), WarnDays: 30}) {
+		got[f.ID] = f
+	}
+	if f := got["tts-1"]; f.Status != StatusCritical || *f.DaysLeft != 10 {
+		t.Errorf("tts-1: %+v", f)
+	}
+	if f := got["o3"]; f.Status != StatusShutDown {
+		t.Errorf("o3: %+v", f)
+	}
+	if f := got["azure/gpt-4o"]; f.Status != StatusOther || f.Shutdown != "" {
+		t.Errorf("azure must carry no OpenAI date: %+v", f)
+	}
+	if Failing([]Finding{got["azure/gpt-4o"]}) {
+		t.Error("other-platform must not fail -ci")
 	}
 }
